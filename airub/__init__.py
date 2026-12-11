@@ -17,7 +17,7 @@ The plugin makes no network requests of its own. The model list comes from
 Hermes' standard ``GET https://api.airub.ru/v1/models`` request, which Hermes
 sends with AIRUB_API_KEY; the plugin only filters the ids it gets back. Chat
 requests are made by Hermes' own clients. The plugin never reads, stores or
-forwards the key, sends no extra headers and reports nothing.
+sends the key anywhere, adds no extra headers and reports nothing.
 """
 
 from __future__ import annotations
@@ -84,7 +84,7 @@ class AirubProfile(ProviderProfile):
     ) -> list[str] | None:
         """This profile's chat models from Hermes' standard /v1/models request.
 
-        A ``base_url`` on another host means the user routes through a proxy
+        A ``base_url`` on another host means the user set a custom endpoint
         (``model.base_url``); its catalog is returned unfiltered. ``None``
         (no key yet, network error, nothing for this side) makes Hermes show
         ``fallback_models``.
