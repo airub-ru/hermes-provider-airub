@@ -24,7 +24,7 @@ Maintained by airub.
 
 ## Connect
 
-Requires Hermes 0.21.5 or later and an airub API key (`sk-airub-...`) from
+Requires Hermes 0.21.6 or later and an airub API key (`sk-airub-...`) from
 [airub.ru](https://airub.ru). The plugin has no dependencies.
 
 ```sh
@@ -33,9 +33,6 @@ export AIRUB_API_KEY="sk-airub-..."
 hermes --provider airub --model claude-sonnet-5-5
 hermes --provider airub-openai --model gpt-5.5
 ```
-
-Before the catalog listing lands, install from the repository instead:
-`hermes plugins install "https://github.com/airub-ru/hermes-provider-airub#airub"`.
 
 Or run `hermes model`, choose **airub** or **airub (OpenAI-compatible)** and paste the key
 when asked.
@@ -63,14 +60,33 @@ Side tasks (compression, titles) use `claude-haiku-5-5` on `airub` and `gpt-5.4-
 | Variable | Purpose |
 |---|---|
 | `AIRUB_API_KEY` | API key (required), shared by both providers |
+| `AIRUB_BASE_URL` | Address for `airub`, default `https://api.airub.ru` |
+| `AIRUB_OPENAI_BASE_URL` | Address for `airub-openai`, default `https://api.airub.ru/v1` |
+
+### Servers that cannot reach api.airub.ru
+
+Some servers outside Russia cannot open `https://api.airub.ru`. airub has a second address
+for them, `https://eu.airub.ru`: the same API, key and models.
+
+`hermes model` picks the address for you (Hermes 0.23.6 or later). When you choose an airub provider and no address
+is saved yet, the plugin checks whether `api.airub.ru` answers. If it does not and
+`eu.airub.ru` does, the plugin says so and saves the second address in the two variables
+above. An address you set yourself is never changed, and you can type another one at the
+`Base URL` prompt. If `api.airub.ru` stops answering later, run `hermes model` again. To go
+back to the first address, type it at the same prompt.
 
 ## Scope
 
 Prompts, tool definitions and results, attached images and the model-list request go to
-`https://api.airub.ru` (`/v1/messages`, `/v1/chat/completions`, `/v1/models`) through
-Hermes' own clients, with the key Hermes reads. Usage is billed to your airub account.
-The plugin makes no network requests of its own, adds no headers, sends no telemetry,
-reads or writes no files, stores no credentials and does not update itself. Update it
+`https://api.airub.ru`, or to `https://eu.airub.ru` when that address is in use
+(`/v1/messages`, `/v1/chat/completions`, `/v1/models`), through Hermes' own clients, with
+the key Hermes reads. Usage is billed to your airub account.
+
+The plugin itself makes one kind of network request: the address check during
+`hermes model`, up to three `GET /v1/models` requests to airub without the key or any other
+data. It saves the result through Hermes in `~/.hermes/.env` (the two address variables)
+and touches no other files. It adds no headers to Hermes' requests, sends no telemetry,
+stores no credentials and does not update itself. Update it
 with `hermes plugins update airub`.
 
 ## Links

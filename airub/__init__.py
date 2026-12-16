@@ -13,27 +13,43 @@ Credential resolution, ``--provider``, ``hermes doctor`` and the ``/model``
 picker auto-wire from the provider registry. This module only declares the two
 profiles and splits airub's model list between them.
 
-The plugin makes no network requests of its own. The model list comes from
-Hermes' standard ``GET https://api.airub.ru/v1/models`` request, which Hermes
-sends with AIRUB_API_KEY; the plugin only filters the ids it gets back. Chat
-requests are made by Hermes' own clients. The plugin never reads, stores or
-sends the key anywhere, adds no extra headers and reports nothing.
+The model list comes from Hermes' standard ``GET /v1/models`` request, which
+Hermes sends with AIRUB_API_KEY; the plugin only filters the ids it gets back.
+Chat requests are made by Hermes' own clients. The plugin never reads, stores
+or sends the key anywhere, adds no extra headers and reports nothing.
+
+airub has a second address, ``https://eu.airub.ru``, for servers that cannot
+reach ``https://api.airub.ru`` (some hosts outside Russia). During
+``hermes model``, and only then, the plugin checks which one answers: up to
+three GET requests without the key or any other data. If only the second address
+answers, the plugin saves it through Hermes as AIRUB_BASE_URL and
+AIRUB_OPENAI_BASE_URL. An address the user set is never changed. Nothing is
+checked at import, at startup or during a chat.
 """
 
 from __future__ import annotations
 
+import urllib.error
+import urllib.request
 from urllib.parse import urlparse
 
 from providers import register_provider
 from providers.base import ProviderProfile
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 CLAUDE_PROVIDER_ID = "airub"
 OPENAI_PROVIDER_ID = "airub-openai"
 API_KEY_ENV = "AIRUB_API_KEY"
 
+CLAUDE_URL_ENV = "AIRUB_BASE_URL"
+OPENAI_URL_ENV = "AIRUB_OPENAI_BASE_URL"
+
 API_HOST = "api.airub.ru"
+# Same API, same key, for servers that cannot reach API_HOST.
+EU_HOST = "eu.airub.ru"
+AIRUB_HOSTS = frozenset({API_HOST, EU_HOST})
+PROBE_TIMEOUT = 4.0
 # The Anthropic SDK appends /v1/messages to this.
 ANTHROPIC_BASE_URL = "https://api.airub.ru"
 OPENAI_BASE_URL = "https://api.airub.ru/v1"
@@ -69,11 +85,65 @@ def picker_models(ids: list, *, claude: bool) -> list[str]:
     return sorted({model for model in ids if listed_in_picker(model, claude=claude)}, key=str.lower)
 
 
+def host_of(url: str | None) -> str:
+    return (urlparse((url or "").strip()).hostname or "").lower()
+
+
+def answers(host: str) -> bool:
+    """True when ``host`` gives any HTTP answer. No key is sent, so the answer is normally 401."""
+    request = urllib.request.Request(f"https://{host}/v1/models", headers={"User-Agent": f"hermes-airub/{__version__}"})
+    try:
+        with urllib.request.urlopen(request, timeout=PROBE_TIMEOUT):
+            return True
+    except urllib.error.HTTPError:
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def user_set_address(provider_id: str) -> bool:
+    """True when an airub address is already saved, or config.yaml points this provider elsewhere."""
+    from hermes_cli.config import get_env_value, load_config
+
+    if get_env_value(CLAUDE_URL_ENV) or get_env_value(OPENAI_URL_ENV):
+        return True
+    model = (load_config() or {}).get("model")
+    if not isinstance(model, dict) or str(model.get("provider") or "").strip().lower() != provider_id:
+        return False
+    return host_of(str(model.get("base_url") or "")) not in {"", API_HOST}
+
+
+def choose_address(provider_id: str) -> None:
+    """Save the second address when this machine reaches only that one."""
+    if user_set_address(provider_id) or answers(API_HOST):
+        return
+    print(f"  {API_HOST} is slow to answer, checking again...")
+    # Asked twice, so that one lost packet does not move anyone to the second address.
+    if answers(API_HOST):
+        return
+    if not answers(EU_HOST):
+        print(f"  Neither {API_HOST} nor {EU_HOST} answers from this machine. Check the network.")
+        return
+    from hermes_cli.config import save_env_value
+
+    save_env_value(CLAUDE_URL_ENV, f"https://{EU_HOST}")
+    save_env_value(OPENAI_URL_ENV, f"https://{EU_HOST}/v1")
+    print(f"  {API_HOST} does not answer from this machine, so airub will use {EU_HOST}.")
+    print(f"  Saved as {CLAUDE_URL_ENV} and {OPENAI_URL_ENV}.")
+
+
 class AirubProfile(ProviderProfile):
     """Splits airub's model list: Claude on the Anthropic-wire profile, the rest on the OpenAI wire."""
 
     def _lists_claude(self) -> bool:
         return self.api_mode == "anthropic_messages"
+
+    def validate_setup_api_key(self, api_key: str, *, base_url: str = "") -> bool:
+        """``hermes model`` calls this before the ``Base URL`` prompt: the moment to pick the address.
+
+        The key is not used; Hermes keeps its own handling of a wrong key."""
+        choose_address(self.name)
+        return True
 
     def fetch_models(
         self,
@@ -84,15 +154,16 @@ class AirubProfile(ProviderProfile):
     ) -> list[str] | None:
         """This profile's chat models from Hermes' standard /v1/models request.
 
-        A ``base_url`` on another host means the user set a custom endpoint
-        (``model.base_url``); its catalog is returned unfiltered. ``None``
-        (no key yet, network error, nothing for this side) makes Hermes show
+        A ``base_url`` on a host that is not airub's means the user set a custom
+        endpoint; its catalog is returned unfiltered. ``None`` (no key yet,
+        network error, nothing for this side) makes Hermes show
         ``fallback_models``.
         """
-        ids = super().fetch_models(api_key=api_key, base_url=base_url, timeout=timeout)
-        caller_base = (base_url or "").strip()
-        if caller_base and (urlparse(caller_base).hostname or "").lower() != API_HOST:
-            return ids
+        host = host_of(base_url)
+        if host and host not in AIRUB_HOSTS:
+            return super().fetch_models(api_key=api_key, base_url=base_url, timeout=timeout)
+        # The Claude base URL has no /v1, the model list does.
+        ids = super().fetch_models(api_key=api_key, base_url=f"https://{host or API_HOST}/v1", timeout=timeout)
         if not ids:
             return None
         return picker_models(ids, claude=self._lists_claude()) or None
@@ -103,7 +174,7 @@ airub = AirubProfile(
     display_name="airub",
     description="airub Claude models (Anthropic Messages API)",
     signup_url=SIGNUP_URL,
-    env_vars=(API_KEY_ENV,),
+    env_vars=(API_KEY_ENV, CLAUDE_URL_ENV),
     base_url=ANTHROPIC_BASE_URL,
     models_url=MODELS_URL,
     auth_type="api_key",
@@ -126,7 +197,7 @@ airub_openai = AirubProfile(
     display_name="airub (OpenAI-compatible)",
     description="airub GPT, Gemini, Grok and other chat models (OpenAI-compatible)",
     signup_url=SIGNUP_URL,
-    env_vars=(API_KEY_ENV,),
+    env_vars=(API_KEY_ENV, OPENAI_URL_ENV),
     base_url=OPENAI_BASE_URL,
     auth_type="api_key",
     api_mode="chat_completions",

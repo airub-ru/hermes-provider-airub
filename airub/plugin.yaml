@@ -1,11 +1,11 @@
 name: airub
 kind: model-provider
-version: 0.1.0
+version: 0.2.0
 description: airub providers for Hermes. Claude models over airub's Anthropic Messages API (airub), GPT, Gemini, Grok and other chat models over its OpenAI-compatible API (airub-openai); one API key for both.
 author: airub
 license: MIT
 homepage: https://airub.ru
-requires_hermes: ">=0.21.5"
+requires_hermes: ">=0.21.6"
 requires_env:
   - name: AIRUB_API_KEY
     description: "airub API key"
